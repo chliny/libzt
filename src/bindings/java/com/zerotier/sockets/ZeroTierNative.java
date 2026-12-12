@@ -444,6 +444,23 @@ public class ZeroTierNative {
     public static native int zts_net_join(long net_id);
     public static native int zts_net_leave(long net_id);
     public static native int zts_net_transport_is_ready(/*const*/ long net_id);
+    /**
+     * Privacy-preserving cached aggregate of known leaf peers (only peerId == 0 is supported).
+     * Returns null when unavailable; otherwise [peers, peersWithPaths, paths, preferredPaths,
+     * newestReceiveAgeMs, newestSendAgeMs, snapshotAgeMs]. An unknown age is -1. This snapshot
+     * neither maps a target IP to a peer nor proves it is reachable. It may block: call infrequently
+     * off-thread. Snapshot age uses a monotonic clock, which may exclude device suspend time.
+     */
+    public static native long[] zts_peer_path_diagnostics(long peerId);
+    /**
+     * Deactivate every known direct path to each leaf peer so traffic falls back to relays.
+     *
+     * Used after an Android network handover: paths learned on the previous underlay keep being
+     * preferred for minutes and black-hole TCP SYNs until they expire. Roots are not reset, so the
+     * relay fallback stays available. Returns the number of leaf peers reset, or a negative ZTS
+     * error code.
+     */
+    public static native int zts_core_reset_paths();
     public static native long zts_net_get_mac(long net_id);
     public static native String zts_net_get_mac_str(long net_id);
     public static native int zts_net_get_broadcast(long net_id);
@@ -462,6 +479,12 @@ public class ZeroTierNative {
     public static native int zts_moon_orbit(long moon_roots_id, long moon_seed);
     public static native int zts_moon_deorbit(long moon_roots_id);
     public static native int zts_connect(int fd, String ipstr, int port, int timeout_ms);
+    /** Register one cancellable attempt before calling ZeroTierSocket.connect. */
+    public static native long zts_connect_begin(int fd);
+    /** Cancel the exact registered attempt; tokens are not reused across native descriptors. */
+    public static native void zts_connect_cancel(long token);
+    /** Release the attempt token after the native connect call returns. */
+    public static native void zts_connect_end(long token);
     public static native int zts_bind(int fd, String ipstr, int port);
     // public static native int zts_accept(int fd, String remote_addr, int len, int* port);
     public static native int zts_set_no_delay(int fd, int enabled);
@@ -486,6 +509,7 @@ public class ZeroTierNative {
     public static native int zts_get_blocking(int fd);
     public static native int zts_set_keepalive(int fd, int enabled);
     public static native int zts_get_keepalive(int fd);
+    public static native int zts_bsd_setsockopt_int(int fd, int level, int option, int value);
     // struct hostent* gethostbyname(/*const*/ String name);
     // public static native int zts_dns_set_server(uint8_t index, /*const*/ ip_addr* addr);
     // ip_addr* dns_get_server(uint8_t index);

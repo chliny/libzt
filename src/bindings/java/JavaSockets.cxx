@@ -27,6 +27,8 @@
 #include "lwip/stats.h"
 
 #include <jni.h>
+#include <errno.h>
+#include <stdlib.h>
 
 extern int zts_errno;
 
@@ -252,19 +254,71 @@ JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1recvfr
     return retval > -1 ? retval : -(zts_errno);
 }
 
+// Never hold a Java array pin across a potentially blocking libzt call.
+static void throw_array_buffer_error(JNIEnv* env, const char* class_name, const char* message)
+{
+    jclass error_class = env->FindClass(class_name);
+    if (error_class) {
+        env->ThrowNew(error_class, message);
+        env->DeleteLocalRef(error_class);
+    }
+}
+
+static jbyte* allocate_socket_buffer(JNIEnv* env, jbyteArray buf, jint offset, jint len)
+{
+    if (! buf) {
+        throw_array_buffer_error(env, "java/lang/NullPointerException", "socket buffer is null");
+        return NULL;
+    }
+    const jsize array_len = env->GetArrayLength(buf);
+    if (offset < 0 || len < 0 || offset > array_len || len > array_len - offset) {
+        throw_array_buffer_error(env, "java/lang/IndexOutOfBoundsException", "socket buffer range is invalid");
+        return NULL;
+    }
+    // malloc(0) may return NULL; still pass a valid pointer to zero-length calls.
+    jbyte* data = static_cast<jbyte*>(malloc(len > 0 ? static_cast<size_t>(len) : 1));
+    if (! data) {
+        throw_array_buffer_error(env, "java/lang/OutOfMemoryError", "native socket buffer allocation failed");
+    }
+    return data;
+}
+
+static jint read_socket_buffer(JNIEnv* env, jint fd, jbyteArray buf, jint offset, jint len)
+{
+    jbyte* data = allocate_socket_buffer(env, buf, offset, len);
+    if (! data) {
+        return 0; // Pending Java exception.
+    }
+    errno = 0;
+    int retval = zts_bsd_read(fd, data, len);
+    // zts_bsd_read() can return ZTS_ERR_SERVICE without setting zts_errno. Encoding
+    // that API error as -zts_errno can turn it into 0, which Java interprets as EOF.
+    if (retval == ZTS_ERR_SERVICE) {
+        free(data);
+        return ZTS_ERR_SERVICE;
+    }
+    // lwIP also writes zts_errno globally; another relay worker can overwrite it
+    // before JNI observes it. Capture this thread's errno instead. lwIP's set_errno
+    // only writes nonzero failures, so clear stale errno before entering lwip_read.
+    const int saved_errno = retval < 0 ? (errno != 0 ? errno : EIO) : 0;
+    if (retval > 0) {
+        env->SetByteArrayRegion(buf, offset, retval, data);
+    }
+    free(data);
+    if (env->ExceptionCheck()) {
+        return 0;
+    }
+    return retval > -1 ? retval : -saved_errno;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1read(JNIEnv* env, jclass clazz, jint fd, jbyteArray buf)
 {
-    void* data = env->GetPrimitiveArrayCritical(buf, NULL);
-    int retval = zts_bsd_read(fd, data, env->GetArrayLength(buf));
-    env->ReleasePrimitiveArrayCritical(buf, data, 0);
-    return retval > -1 ? retval : -(zts_errno);
-}
-
-ssize_t zts_bsd_read_offset(int fd, void* buf, size_t offset, size_t len)
-{
-    char* cbuf = (char*)buf;
-    return zts_bsd_read(fd, &(cbuf[offset]), len);
+    if (! buf) {
+        throw_array_buffer_error(env, "java/lang/NullPointerException", "socket buffer is null");
+        return 0;
+    }
+    return read_socket_buffer(env, fd, buf, 0, env->GetArrayLength(buf));
 }
 
 JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1read_1offset(
@@ -275,10 +329,7 @@ JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1read_1
     jint offset,
     jint len)
 {
-    void* data = env->GetPrimitiveArrayCritical(buf, NULL);
-    int retval = zts_bsd_read_offset(fd, data, offset, len);
-    env->ReleasePrimitiveArrayCritical(buf, data, 0);
-    return retval > -1 ? retval : -(zts_errno);
+    return read_socket_buffer(env, fd, buf, offset, len);
 }
 
 JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1read_1length(
@@ -288,19 +339,39 @@ JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1read_1
     jbyteArray buf,
     jint len)
 {
-    void* data = env->GetPrimitiveArrayCritical(buf, NULL);
-    int retval = zts_bsd_read(fd, data, len);
-    env->ReleasePrimitiveArrayCritical(buf, data, 0);
-    return retval > -1 ? retval : -(zts_errno);
+    return read_socket_buffer(env, fd, buf, 0, len);
+}
+
+static jint write_socket_buffer(JNIEnv* env, jint fd, jbyteArray buf, jint offset, jint len)
+{
+    jbyte* data = allocate_socket_buffer(env, buf, offset, len);
+    if (! data) {
+        return 0; // Pending Java exception.
+    }
+    if (len > 0) {
+        env->GetByteArrayRegion(buf, offset, len, data);
+        if (env->ExceptionCheck()) {
+            free(data);
+            return 0;
+        }
+    }
+    errno = 0;
+    int retval = zts_bsd_write(fd, data, len);
+    // Like reads, writes must not convert another worker's global zts_errno.
+    // A failed write returning zero would otherwise look like an empty write.
+    const int saved_errno = retval < 0 ? (errno != 0 ? errno : EIO) : 0;
+    free(data);
+    return retval > -1 ? retval : -saved_errno;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1write(JNIEnv* env, jclass clazz, jint fd, jbyteArray buf)
 {
-    void* data = env->GetPrimitiveArrayCritical(buf, NULL);
-    int retval = zts_bsd_write(fd, data, env->GetArrayLength(buf));
-    env->ReleasePrimitiveArrayCritical(buf, data, 0);
-    return retval > -1 ? retval : -(zts_errno);
+    if (! buf) {
+        throw_array_buffer_error(env, "java/lang/NullPointerException", "socket buffer is null");
+        return 0;
+    }
+    return write_socket_buffer(env, fd, buf, 0, env->GetArrayLength(buf));
 }
 
 JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1write_1offset(
@@ -311,17 +382,16 @@ JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1write_
     jint offset,
     jint len)
 {
-    void* data = env->GetPrimitiveArrayCritical(&(buf[offset]), NULL);   // PENDING: check?
-    int retval = zts_bsd_write(fd, data, len);
-    env->ReleasePrimitiveArrayCritical(buf, data, 0);
-    return retval > -1 ? retval : -(zts_errno);
+    return write_socket_buffer(env, fd, buf, offset, len);
 }
 
 JNIEXPORT jint JNICALL
 Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1write_1byte(JNIEnv* env, jclass clazz, jint fd, jbyte buf)
 {
+    errno = 0;
     int retval = zts_bsd_write(fd, &buf, 1);
-    return retval > -1 ? retval : -(zts_errno);
+    const int saved_errno = retval < 0 ? (errno != 0 ? errno : EIO) : 0;
+    return retval > -1 ? retval : -saved_errno;
 }
 
 JNIEXPORT jint JNICALL
@@ -791,6 +861,53 @@ JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1connect(
     return retval;
 }
 
+// Keep ZeroTierNative.zts_connect's original int return contract intact. The socket wrapper uses
+// this separate JNI entry point to obtain both the libzt result and the calling thread's errno.
+// Packing them into one return avoids a global error slot and remains safe with concurrent dials.
+JNIEXPORT jlong JNICALL Java_com_zerotier_sockets_ZeroTierSocket_connectWithError(
+    JNIEnv* jenv, jclass clazz, jint fd, jstring ipstr, jint port, jint timeout_ms, jlong token)
+{
+    int retval = ZTS_ERR_ARG;
+    int saved_errno = 0;
+    if (ipstr) {
+        const char* utf_string = jenv->GetStringUTFChars(ipstr, NULL);
+        if (utf_string) {
+            errno = 0;
+            retval = token == 0
+                ? zts_connect(fd, utf_string, port, timeout_ms)
+                : zts_connect_with_token(fd, utf_string, port, timeout_ms, static_cast<uint64_t>(token));
+            // Only ZTS_ERR_SOCKET has an errno; other negative values are libzt API errors.
+            // Capture before calling back into JNI, which may itself change errno.
+            saved_errno = retval == ZTS_ERR_SOCKET ? errno : 0;
+            jenv->ReleaseStringUTFChars(ipstr, utf_string);
+        } else {
+            retval = ZTS_ERR_GENERAL; // GetStringUTFChars may also have a pending JNI exception.
+        }
+    }
+    const uint64_t packed = (static_cast<uint64_t>(static_cast<uint32_t>(retval)) << 32)
+        | static_cast<uint32_t>(saved_errno);
+    return static_cast<jlong>(packed);
+}
+
+JNIEXPORT jlong JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1connect_1begin(
+    JNIEnv* jenv, jclass clazz, jint fd)
+{
+    return static_cast<jlong>(zts_connect_begin(fd));
+}
+
+// Cancellation is keyed by a unique attempt token, never by a descriptor that lwIP may reuse.
+JNIEXPORT void JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1connect_1cancel(
+    JNIEnv* jenv, jclass clazz, jlong token)
+{
+    zts_connect_cancel(static_cast<uint64_t>(token));
+}
+
+JNIEXPORT void JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1connect_1end(
+    JNIEnv* jenv, jclass clazz, jlong token)
+{
+    zts_connect_end(static_cast<uint64_t>(token));
+}
+
 JNIEXPORT jint JNICALL
 Java_com_zerotier_sockets_ZeroTierNative_zts_1bind(JNIEnv* jenv, jclass clazz, jint fd, jstring ipstr, jint port)
 {
@@ -967,6 +1084,12 @@ Java_com_zerotier_sockets_ZeroTierNative_zts_1get_1keepalive(JNIEnv* jenv, jclas
     return zts_get_keepalive(fd);
 }
 
+JNIEXPORT jint JNICALL
+Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1setsockopt_1int(JNIEnv* jenv, jclass clazz, jint fd, jint level, jint option, jint value)
+{
+    return zts_bsd_setsockopt(fd, level, option, &value, sizeof(value));
+}
+
 struct hostent*
 Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1gethostbyname(JNIEnv* jenv, jobject thisObj, jstring name)
 {
@@ -1040,6 +1163,12 @@ Java_com_zerotier_sockets_ZeroTierNative_zts_1core_1query_1path_1count(JNIEnv* j
     return zts_core_query_path_count(peer_id);
 }
 
+JNIEXPORT jint JNICALL
+Java_com_zerotier_sockets_ZeroTierNative_zts_1core_1reset_1paths(JNIEnv* jenv, jclass clazz)
+{
+    return zts_core_reset_paths();
+}
+
 JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1core_1query_1path(
     JNIEnv* jenv,
     jclass clazz,
@@ -1088,6 +1217,20 @@ JNIEXPORT void JNICALL
 Java_com_zerotier_sockets_ZeroTierNative_zts_1util_1delay(JNIEnv* jenv, jclass clazz, jlong milliseconds)
 {
     zts_util_delay(milliseconds);
+}
+
+JNIEXPORT jlongArray JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1peer_1path_1diagnostics(
+    JNIEnv* jenv, jclass clazz, jlong peer_id)
+{
+    (void)clazz;
+    int64_t values[7];
+    if (zts_peer_path_diagnostics(static_cast<uint64_t>(peer_id), values, 7) != ZTS_ERR_OK) return nullptr;
+    jlongArray result = jenv->NewLongArray(7);
+    if (!result) return nullptr; // A pending JNI allocation exception is preserved.
+    jlong java_values[7];
+    for (unsigned int i = 0; i < 7; ++i) java_values[i] = static_cast<jlong>(values[i]);
+    jenv->SetLongArrayRegion(result, 0, 7, java_values);
+    return result;
 }
 
 #ifdef __cplusplus

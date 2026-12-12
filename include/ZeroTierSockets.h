@@ -20,6 +20,8 @@
 #ifndef ZTS_SOCKETS_H
 #define ZTS_SOCKETS_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -2438,6 +2440,38 @@ ZTS_API int ZTCALL zts_socket(int family, int type, int protocol);
 ZTS_API int ZTCALL zts_connect(int fd, const char* ipstr, unsigned short port, int timeout_ms);
 
 /**
+ * Register one cancellable connect attempt before entering the native connect call.
+ * The returned token identifies this attempt and is never reused while live. Pair it with
+ * zts_connect_with_token(), then call zts_connect_end() after that call returns.
+ *
+ * @param fd Socket file descriptor
+ * @return unique attempt token, or 0 if fd is invalid
+ */
+ZTS_API uint64_t ZTCALL zts_connect_begin(int fd);
+
+/**
+ * Perform a connect associated with a token returned by zts_connect_begin(). Cancellation that
+ * arrives after registration but before this call starts is preserved. When the explicit-timeout
+ * implementation is polling, cancellation returns ZTS_ERR_SOCKET with errno ECANCELED within one
+ * poll slice. A native stack call already in progress cannot be asynchronously interrupted.
+ * This function never closes the socket.
+ *
+ * @param fd Socket file descriptor
+ * @param ipstr Human-readable IP string
+ * @param port Port
+ * @param timeout_ms Same timeout semantics as zts_connect(); zero selects libzt's default retry budget
+ * @param token Token returned by zts_connect_begin() for this socket
+ */
+ZTS_API int ZTCALL zts_connect_with_token(
+    int fd, const char* ipstr, unsigned short port, int timeout_ms, uint64_t token);
+
+/** Ask the matching registered connect attempt to stop waiting. Does not close or identify by fd. */
+ZTS_API void ZTCALL zts_connect_cancel(uint64_t token);
+
+/** Release a connect token after its native call has returned. */
+ZTS_API void ZTCALL zts_connect_end(uint64_t token);
+
+/**
  * @brief Bind a socket to a local address
  *
  * @param fd Socket file descriptor
@@ -3020,6 +3054,38 @@ ZTS_API int ZTCALL zts_core_query_route(
  * @return `ZTS_ERR_OK` if successful. `ZTS_ERR_SERVICE` if the core service is unavailable.
  */
 ZTS_API int ZTCALL zts_core_query_path_count(uint64_t peer_id);
+
+/**
+ * Read-only, privacy-preserving cached path diagnostics. Only peer_id=0 is supported: it
+ * aggregates all known leaf peers and cannot identify a particular destination or prove endpoint
+ * reachability. No peer IDs, physical IPs, ports, or interface names are returned. The cache is
+ * sampled on the service thread from the existing synthetic-event query; it is not a live probe.
+ * Path receive/send ages are in milliseconds, or -1 if unknown. Snapshot age is measured using a
+ * monotonic clock, including time since the process was suspended when supported by that clock.
+ * The service lock is obtained internally; do not hold zts_core_lock when calling this function.
+ * Intended for occasional background diagnostics, not the connection's critical path.
+ * values must point to at least seven int64_t entries: leaf peer count, peers with paths, path
+ * count, preferred path count, newest receive age, newest send age, and snapshot age.
+ */
+ZTS_API int ZTCALL zts_peer_path_diagnostics(uint64_t peer_id, int64_t* values, unsigned int count);
+
+/**
+ * @brief Deactivate every known direct path to each leaf peer so traffic falls back to relays.
+ *
+ * A device that changed underlay networks keeps the direct paths it learned on the previous one.
+ * ZeroTier treats those paths as alive until ZT_PEER_PATH_EXPIRATION (minutes) and keeps sending
+ * TCP SYNs into them, so a resumed connection can stay down long after a new network is usable.
+ * This applies the same reset the core performs when it detects a changed external address: each
+ * path gets an ECHO and stops being used until it speaks again, which restores relay reachability
+ * at once and lets direct paths be re-learned on the new network. Only leaf peers are reset; root
+ * paths stay untouched so the relay fallback cannot be lost. Call it when a handover has just
+ * happened or a dial attempt has already failed; it is not a liveness probe and returns no path
+ * identity.
+ *
+ * @return The number of leaf peers whose paths were reset. A negative ZTS error code when the
+ *     core service is unavailable.
+ */
+ZTS_API int ZTCALL zts_core_reset_paths();
 
 /**
  * @brief Lock the core service so that queries about addresses, routes, paths, etc. can be
