@@ -1,4 +1,4 @@
-# Mesh fork (`opencode/mesh-hooks`)
+# Mesh fork (`mesh-hooks`)
 
 This branch is a shared patch series for the Android userspace relays in
 [OpenCode Mobile](https://github.com/chliny/opencode-mobile-mesh) and
@@ -6,9 +6,9 @@ This branch is a shared patch series for the Android userspace relays in
 embed libzt and expose it to the host app through an app-local TCP relay, so the
 transport fixes below are not application-specific.
 
-Base: upstream `a707ea6`. Branch: `opencode/mesh-hooks`. The nested
+Base: upstream `a707ea6`. Branch: `mesh-hooks`. The nested
 `ext/ZeroTierOne` submodule points at
-[`chliny/ZeroTierOne@opencode/mesh-hooks`](https://github.com/chliny/ZeroTierOne/tree/opencode/mesh-hooks)
+[`chliny/ZeroTierOne@mesh-hooks`](https://github.com/chliny/ZeroTierOne/tree/mesh-hooks)
 for one core patch; `ext/lwip` and `ext/lwip-contrib` stay upstream.
 
 ## What the branch adds
@@ -62,7 +62,7 @@ for one core patch; `ext/lwip` and `ext/lwip-contrib` stay upstream.
 ## Consuming it
 
 ```sh
-git submodule add -b opencode/mesh-hooks https://github.com/chliny/libzt.git third_party/libzt
+git submodule add -b mesh-hooks https://github.com/chliny/libzt.git third_party/libzt
 git -C third_party/libzt submodule update --init --recursive
 ```
 
