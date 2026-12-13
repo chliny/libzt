@@ -267,6 +267,8 @@ public class ZeroTierNative {
     public static int ZTS_ERR_RESULT = -4;
     /** (-5) Consider filing a bug report */
     public static int ZTS_ERR_GENERAL = -5;
+    /** (-6) The operation is still queued/running and did not finish within the wait budget */
+    public static int ZTS_ERR_TIMEOUT = -6;
 
     //----------------------------------------------------------------------------//
     // zts_errno Error codes                                                      //
@@ -457,8 +459,8 @@ public class ZeroTierNative {
      *
      * Used after an Android network handover: paths learned on the previous underlay keep being
      * preferred for minutes and black-hole TCP SYNs until they expire. Roots are not reset, so the
-     * relay fallback stays available. Returns the number of leaf peers reset, or a negative ZTS
-     * error code.
+     * relay fallback stays available. Returns the number of leaf peers reset, zero when none were
+     * known, ZTS_ERR_TIMEOUT when the request is still queued, or another negative ZTS error code.
      */
     public static native int zts_core_reset_paths();
     public static native long zts_net_get_mac(long net_id);

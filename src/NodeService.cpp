@@ -257,7 +257,7 @@ NodeService::ReasonForTermination NodeService::run()
             cb.eventCallback = SnodeEventCallback;
             cb.pathCheckFunction = SnodePathCheckFunction;
             cb.pathLookupFunction = SnodePathLookupFunction;
-            Mutex::Lock diagnosticLock(_diagnosticNodeMutex);
+            Mutex::Lock diagnosticLock(_nodeLifetimeMutex);
             _node = new Node(this, (void*)0, &cb, OSUtils::now());
         }
 
@@ -427,16 +427,19 @@ NodeService::ReasonForTermination NodeService::run()
 
             // Apply a path reset requested by a non-service thread. Core path mutation sends packets
             // while holding path locks, which must not race this thread's receive path.
-            if (_resetPeerPathsRequested.exchange(false)) {
+            const uint64_t resetRequestId = _resetPeerPathsRequested.exchange(0);
+            if (resetRequestId != 0) {
                 unsigned int resetPeers = 0;
                 {
-                    Mutex::Lock nodeLock(_diagnosticNodeMutex);
+                    Mutex::Lock nodeLock(_nodeLifetimeMutex);
                     if (_node) {
                         resetPeers = _node->resetPeerPaths((void*)0, now);
                     }
                 }
                 _resetPeerPathsPeerCount.store((int)resetPeers);
-                _resetPeerPathsCompleted.store(true);
+                // Publish completion only after the count, so a caller that sees this id also sees
+                // the result belonging to it. Callers coalesced into a newer id are satisfied too.
+                _resetPeerPathsCompleted.store(resetRequestId, std::memory_order_release);
             }
 
             // Run background task processor in core if it's time to do so
@@ -536,7 +539,7 @@ NodeService::ReasonForTermination NodeService::run()
 
     // Match join's lock order: node lifetime first, then network state. This prevents a join
     // from creating a tap while shutdown clears networks and destroys the node.
-    Mutex::Lock diagnosticLock(_diagnosticNodeMutex);
+    Mutex::Lock diagnosticLock(_nodeLifetimeMutex);
     {
         Mutex::Lock _l(_nets_m);
         for (std::map<uint64_t, NetworkState>::iterator n(_nets.begin()); n != _nets.end(); ++n) {
@@ -1309,7 +1312,7 @@ int NodeService::join(uint64_t net_id)
     if (! net_id) {
         return ZTS_ERR_ARG;
     }
-    Mutex::Lock nodeLock(_diagnosticNodeMutex);
+    Mutex::Lock nodeLock(_nodeLifetimeMutex);
     if (! _node) {
         return ZTS_ERR_SERVICE;
     }
@@ -1322,7 +1325,7 @@ int NodeService::leave(uint64_t net_id)
     if (! net_id) {
         return ZTS_ERR_ARG;
     }
-    Mutex::Lock nodeLock(_diagnosticNodeMutex);
+    Mutex::Lock nodeLock(_nodeLifetimeMutex);
     if (! _node) {
         return ZTS_ERR_SERVICE;
     }
@@ -1333,21 +1336,27 @@ int NodeService::leave(uint64_t net_id)
 int NodeService::resetPeerPaths()
 {
     {
-        Mutex::Lock nodeLock(_diagnosticNodeMutex);
+        Mutex::Lock nodeLock(_nodeLifetimeMutex);
         if (! _node) {
             return ZTS_ERR_SERVICE;
         }
     }
-    _resetPeerPathsPeerCount.store(0);
-    _resetPeerPathsCompleted.store(false);
-    _resetPeerPathsRequested.store(true);
+    // Each request gets an id so a stale "completed" from an earlier request cannot satisfy this
+    // caller. Concurrent requests are coalesced: the reset is idempotent, and the newest id wins.
+    const uint64_t requestId = _resetPeerPathsNextId.fetch_add(1, std::memory_order_relaxed);
+    _resetPeerPathsRequested.store(requestId, std::memory_order_release);
     // The service loop polls every 100ms at most; wait so the caller's next dial already sees the
-    // reset paths. A timeout leaves the request queued and the reset still happens.
+    // reset paths. ZTS_ERR_TIMEOUT means the request is still queued and will be applied later;
+    // zero means it ran and found no leaf peer paths.
     const int64_t deadline = OSUtils::now() + 500;
-    while (! _resetPeerPathsCompleted.load() && OSUtils::now() < deadline) {
+    while (_resetPeerPathsCompleted.load(std::memory_order_acquire) < requestId
+           && OSUtils::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    return _resetPeerPathsPeerCount.load();
+    if (_resetPeerPathsCompleted.load(std::memory_order_acquire) < requestId) {
+        return ZTS_ERR_TIMEOUT;
+    }
+    return _resetPeerPathsPeerCount.load(std::memory_order_acquire);
 }
 
 void NodeService::obtainLock() const

@@ -170,9 +170,9 @@ public class ZeroTierDatagramSocket {
         if (bytesRead < 0) {
             throw new IOException("read(DatagramPacket), errno=" + bytesRead);
         }
-        if (bytesRead == 0) {
-            throw new java.net.SocketTimeoutException("libzt receive returned no datagram");
-        }
+        // Zero is a valid zero-length datagram, not a timeout. Update the packet length for every
+        // completed receive so callers do not keep the requested buffer size as the payload size.
+        packet.setLength(bytesRead);
     }
 
     /**

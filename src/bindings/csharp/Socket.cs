@@ -33,6 +33,8 @@ namespace ZeroTier.Sockets
         public static readonly int ZTS_ERR_NO_RESULT = -4;
         /// <summary>Consider filing a bug report.</summary>
         public static readonly int ZTS_ERR_GENERAL = -5;
+        /// <summary>The operation is still queued/running and did not finish within the wait budget.</summary>
+        public static readonly int ZTS_ERR_TIMEOUT = -6;
 
         int _fd;
         bool _isClosed;

@@ -767,6 +767,17 @@ if(BUILD_HOST_SELFTEST)
     project(TEST)
     enable_testing()
     add_test(NAME selftest-c COMMAND selftest-c)
+
+    # Host-level unit tests. Both are standalone and need no running node.
+    add_executable(zts-tcp-connection-context-test
+        ${PROJ_DIR}/test/TcpConnectionContextTest.cpp)
+    add_test(NAME zts-tcp-connection-context-test COMMAND zts-tcp-connection-context-test)
+
+    find_package(PythonInterp QUIET)
+    if(PYTHONINTERP_FOUND)
+        add_test(NAME zts-java-socket-array-buffers-test
+            COMMAND ${PYTHON_EXECUTABLE} ${PROJ_DIR}/test/test_java_socket_array_buffers.py)
+    endif()
 endif()
 
 # ------------------------------------------------------------------------------

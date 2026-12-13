@@ -43,7 +43,9 @@ typedef enum {
     /** No result (not necessarily an error) */
     ZTS_ERR_NO_RESULT = -4,
     /** Consider filing a bug report */
-    ZTS_ERR_GENERAL = -5
+    ZTS_ERR_GENERAL = -5,
+    /** The operation is still queued/running and did not finish within the call's wait budget */
+    ZTS_ERR_TIMEOUT = -6
 } zts_error_t;
 
 //----------------------------------------------------------------------------//
@@ -3082,8 +3084,10 @@ ZTS_API int ZTCALL zts_peer_path_diagnostics(uint64_t peer_id, int64_t* values, 
  * happened or a dial attempt has already failed; it is not a liveness probe and returns no path
  * identity.
  *
- * @return The number of leaf peers whose paths were reset. A negative ZTS error code when the
- *     core service is unavailable.
+ * @return The number of leaf peers whose paths were reset (zero if none were known);
+ *     `ZTS_ERR_TIMEOUT` if the request is still queued when the short wait expires (the service
+ *     thread will still apply it); another negative ZTS error code when the core service is
+ *     unavailable.
  */
 ZTS_API int ZTCALL zts_core_reset_paths();
 

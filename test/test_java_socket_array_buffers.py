@@ -41,16 +41,21 @@ class JavaSocketArrayBufferTest(unittest.TestCase):
                 self.assertIn(helper + "(env, fd, buf,", body)
                 self.assertNotIn("GetPrimitiveArrayCritical", body)
 
-    def test_read_preserves_service_error_instead_of_encoding_it_as_eof(self):
+    def test_read_uses_the_same_nonzero_errno_contract_as_write(self):
         read = function_body("read_socket_buffer")
-        self.assertIn("if (retval == ZTS_ERR_SERVICE)", read)
-        self.assertLess(read.index("if (retval == ZTS_ERR_SERVICE)"), read.index("const int saved_errno"))
-        self.assertIn("free(data);", read)
-        self.assertIn("return ZTS_ERR_SERVICE;", read)
-        self.assertIn("return retval > -1 ? retval : -saved_errno;", read)
+        write = function_body("write_socket_buffer")
+        # A raw libzt result such as ZTS_ERR_SERVICE (-2) is not a POSIX errno and used to be
+        # reported to Java as errno=-2 or, worse, as 0/EOF. Both directions must map a failure to
+        # a nonzero errno (EIO when lwIP did not set one) instead.
+        self.assertNotIn("return ZTS_ERR_SERVICE;", read)
+        self.assertIn("errno = 0;", read)
         self.assertLess(read.index("errno = 0;"), read.index("zts_bsd_read(fd, data, len)"))
-        self.assertIn("errno != 0 ? errno : EIO", read)
+        self.assertIn("retval < 0 ? (errno != 0 ? errno : EIO) : 0", read)
+        self.assertIn("retval < 0 ? (errno != 0 ? errno : EIO) : 0", write)
+        self.assertIn("return retval > -1 ? retval : -saved_errno;", read)
+        self.assertIn("return retval > -1 ? retval : -saved_errno;", write)
         self.assertNotIn("retval < 0 ? zts_errno", read)
+        self.assertNotIn("retval < 0 ? zts_errno", write)
 
     def test_write_preserves_thread_local_failure_instead_of_global_socket_errno(self):
         write = function_body("write_socket_buffer")

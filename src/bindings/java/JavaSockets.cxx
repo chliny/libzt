@@ -291,15 +291,12 @@ static jint read_socket_buffer(JNIEnv* env, jint fd, jbyteArray buf, jint offset
     }
     errno = 0;
     int retval = zts_bsd_read(fd, data, len);
-    // zts_bsd_read() can return ZTS_ERR_SERVICE without setting zts_errno. Encoding
-    // that API error as -zts_errno can turn it into 0, which Java interprets as EOF.
-    if (retval == ZTS_ERR_SERVICE) {
-        free(data);
-        return ZTS_ERR_SERVICE;
-    }
-    // lwIP also writes zts_errno globally; another relay worker can overwrite it
-    // before JNI observes it. Capture this thread's errno instead. lwIP's set_errno
-    // only writes nonzero failures, so clear stale errno before entering lwip_read.
+    // zts_bsd_read() can return ZTS_ERR_SERVICE without setting errno. Report it through the same
+    // non-zero errno contract as every other failure: encoding the API code as -zts_errno used to
+    // turn it into 0, which Java interpreted as EOF, and a raw -2 is not a valid errno either.
+    // lwIP writes the calling thread's errno (and a global zts_errno); another relay worker can
+    // overwrite the global one before JNI observes it, so capture errno here. lwIP's set_errno
+    // only writes nonzero failures, hence the pre-clear above and the EIO fallback.
     const int saved_errno = retval < 0 ? (errno != 0 ? errno : EIO) : 0;
     if (retval > 0) {
         env->SetByteArrayRegion(buf, offset, retval, data);

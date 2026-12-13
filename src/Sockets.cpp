@@ -33,6 +33,12 @@
 #include <sys/endian.h>
 #endif
 
+// Not every libzt target defines ECANCELED (the Windows CRT is one), but a cancelled connect
+// still has to report a stable POSIX errno through the JNI/errno contract.
+#ifndef ECANCELED
+#define ECANCELED 125
+#endif
+
 int zts_errno;
 
 namespace {
@@ -496,12 +502,16 @@ static int zts_connect_impl(int fd, const char* ipstr, unsigned short port, int 
             errno = 0;
             const int original_flags = zts_bsd_fcntl(fd, ZTS_F_GETFL, 0);
             if (original_flags < 0) return original_flags;
-            const bool restore_blocking = !(original_flags & ZTS_O_NONBLOCK);
-            if (restore_blocking) {
+            // Preserve the historical non-blocking contract: a caller that already made the socket
+            // non-blocking gets one attempt and an immediate EINPROGRESS, not a poll wait. Only a
+            // blocking socket needs the explicit budget to bound the handshake.
+            if (original_flags & ZTS_O_NONBLOCK) {
                 errno = 0;
-                const int set_result = zts_bsd_fcntl(fd, ZTS_F_SETFL, original_flags | ZTS_O_NONBLOCK);
-                if (set_result < 0) return set_result;
+                return zts_bsd_connect(fd, sa, addrlen);
             }
+            errno = 0;
+            const int set_result = zts_bsd_fcntl(fd, ZTS_F_SETFL, original_flags | ZTS_O_NONBLOCK);
+            if (set_result < 0) return set_result;
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
             errno = 0;
             err = zts_bsd_connect(fd, sa, addrlen);
@@ -558,11 +568,8 @@ static int zts_connect_impl(int fd, const char* ipstr, unsigned short port, int 
                 }
             }
             const int saved_errno = errno;
-            int restored = 0;
-            if (restore_blocking) {
-                errno = 0;
-                restored = zts_bsd_fcntl(fd, ZTS_F_SETFL, original_flags);
-            }
+            errno = 0;
+            const int restored = zts_bsd_fcntl(fd, ZTS_F_SETFL, original_flags);
             if (restored < 0) return restored;
             errno = saved_errno;
             return err;
