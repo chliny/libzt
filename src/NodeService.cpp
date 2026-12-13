@@ -1046,12 +1046,16 @@ void NodeService::sendEventToUser(unsigned int zt_event_code, const void* obj, u
             nt->port_error = ns->config.portError;
             nt->netconf_rev = ns->config.netconfRevision;
             // Copy and convert address structures
-            nt->assigned_addr_count = ns->config.assignedAddressCount;
-            for (unsigned int i = 0; i < ns->config.assignedAddressCount; i++) {
+            // The public struct is smaller than the core's arrays (16 vs ZT_MAX_ZT_ASSIGNED_ADDRESSES=32,
+            // 32 vs ZT_MAX_NETWORK_ROUTES=128): clamp before copying or a busy network overflows the heap.
+            nt->assigned_addr_count = std::min(
+                ns->config.assignedAddressCount, static_cast<unsigned int>(ZTS_MAX_ASSIGNED_ADDRESSES));
+            for (unsigned int i = 0; i < nt->assigned_addr_count; i++) {
                 native_ss_to_zts_ss(&(nt->assigned_addrs[i]), &(ns->config.assignedAddresses[i]));
             }
-            nt->route_count = ns->config.routeCount;
-            for (unsigned int i = 0; i < ns->config.routeCount; i++) {
+            nt->route_count = std::min(
+                ns->config.routeCount, static_cast<unsigned int>(ZTS_MAX_NETWORK_ROUTES));
+            for (unsigned int i = 0; i < nt->route_count; i++) {
                 native_ss_to_zts_ss(&(nt->routes[i].target), &(ns->config.routes[i].target));
                 native_ss_to_zts_ss(&(nt->routes[i].via), &(ns->config.routes[i].via));
                 nt->routes[i].flags = ns->config.routes[i].flags;
@@ -1343,14 +1347,22 @@ int NodeService::resetPeerPaths()
     }
     // Each request gets an id so a stale "completed" from an earlier request cannot satisfy this
     // caller. Concurrent requests are coalesced: the reset is idempotent, and the newest id wins.
+    // Publish the highest pending id with a CAS: a plain store from a preempted caller could land
+    // after a newer caller's store, lose that request, and let the completion id move backwards.
     const uint64_t requestId = _resetPeerPathsNextId.fetch_add(1, std::memory_order_relaxed);
-    _resetPeerPathsRequested.store(requestId, std::memory_order_release);
+    uint64_t pending = _resetPeerPathsRequested.load(std::memory_order_relaxed);
+    while (pending < requestId
+           && ! _resetPeerPathsRequested.compare_exchange_weak(
+               pending, requestId, std::memory_order_release, std::memory_order_relaxed)) {
+    }
     // The service loop polls every 100ms at most; wait so the caller's next dial already sees the
     // reset paths. ZTS_ERR_TIMEOUT means the request is still queued and will be applied later;
-    // zero means it ran and found no leaf peer paths.
-    const int64_t deadline = OSUtils::now() + 500;
+    // zero means it ran and found no leaf peer paths. The budget uses a monotonic clock: a wall
+    // clock step (NTP correction) must not stretch this bounded wait.
+    const std::chrono::steady_clock::time_point deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (_resetPeerPathsCompleted.load(std::memory_order_acquire) < requestId
-           && OSUtils::now() < deadline) {
+           && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     if (_resetPeerPathsCompleted.load(std::memory_order_acquire) < requestId) {
@@ -1372,7 +1384,7 @@ void NodeService::releaseLock() const
 bool NodeService::networkIsReady(uint64_t net_id) const
 {
     if (! net_id) {
-        return ZTS_ERR_ARG;
+        return false;
     }
     Mutex::Lock _l(_nets_m);
     std::map<uint64_t, NetworkState>::const_iterator n(_nets.find(net_id));
