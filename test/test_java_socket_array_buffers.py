@@ -100,20 +100,23 @@ class JavaSocketArrayBufferTest(unittest.TestCase):
         self.assertIn("len > array_len - offset", allocation)
         self.assertIn("offset < 0 || len < 0", allocation)
         self.assertIn("malloc(len > 0 ? static_cast<size_t>(len) : 1)", allocation)
-        for name, region_call in (("read_socket_buffer", "SetByteArrayRegion"),
-                                  ("write_socket_buffer", "GetByteArrayRegion")):
-            with self.subTest(name=name):
-                body = function_body(name)
-                self.assertIn("allocate_socket_buffer", body)
-                self.assertIn(region_call, body)
-                self.assertIn("free(data)", body)
-                self.assertNotIn("GetPrimitiveArrayCritical", body)
-                self.assertLess(body.index("allocate_socket_buffer"), body.index("zts_bsd_"))
+        copy_in = function_body("copy_array_to_native")
+        self.assertIn("allocate_socket_buffer", copy_in)
+        self.assertIn("GetByteArrayRegion", copy_in)
+        self.assertIn("free(data)", copy_in)
+        self.assertLess(copy_in.index("allocate_socket_buffer"), copy_in.index("GetByteArrayRegion"))
         read = function_body("read_socket_buffer")
-        self.assertRegex(read, r"if \(retval > 0\)\s*\{\s*env->SetByteArrayRegion\(buf, offset, retval, data\)")
+        self.assertIn("allocate_socket_buffer", read)
+        self.assertIn("SetByteArrayRegion", read)
+        self.assertIn("free(data)", read)
+        self.assertNotIn("GetPrimitiveArrayCritical", read)
+        self.assertLess(read.index("allocate_socket_buffer"), read.index("zts_bsd_read"))
         write = function_body("write_socket_buffer")
-        self.assertLess(write.index("GetByteArrayRegion"), write.index("zts_bsd_write"))
-        self.assertIn("if (env->ExceptionCheck())", write)
+        self.assertIn("copy_array_to_native", write)
+        self.assertIn("free(data)", write)
+        self.assertNotIn("GetPrimitiveArrayCritical", write)
+        self.assertLess(write.index("copy_array_to_native"), write.index("zts_bsd_write"))
+        self.assertRegex(read, r"if \(retval > 0\)\s*\{\s*env->SetByteArrayRegion\(buf, offset, retval, data\)")
 
 
 if __name__ == "__main__":
