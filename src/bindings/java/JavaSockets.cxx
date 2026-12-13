@@ -88,7 +88,9 @@ JNIEXPORT jint JNICALL Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1accept
     struct zts_sockaddr_storage ss;
     zts_socklen_t addrlen = sizeof(struct zts_sockaddr_storage);
     int retval = zts_bsd_accept(fd, (zts_sockaddr*)&ss, &addrlen);
-    ss2zta(env, &ss, addr);
+    if (retval > -1) {
+        ss2zta(env, &ss, addr);
+    }
     return retval > -1 ? retval : -(zts_errno);
 }
 
@@ -98,17 +100,22 @@ Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1getsockname(JNIEnv* env, jcla
     struct zts_sockaddr_storage ss;
     zts_socklen_t addrlen = sizeof(struct zts_sockaddr_storage);
     int retval = zts_bsd_getsockname(fd, (struct zts_sockaddr*)&ss, &addrlen);
-    ss2zta(env, &ss, addr);
-    return retval > -1 ? retval : -(zts_errno);
+    if (retval > -1) {
+        ss2zta(env, &ss, addr);
+    }
+    // The Java declaration is boolean: report success, not the raw result (0 used to mean false).
+    return retval > -1 ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_zerotier_sockets_ZeroTierNative_zts_1bsd_1getpeername(JNIEnv* env, jclass clazz, jint fd, jobject addr)
 {
     struct zts_sockaddr_storage ss;
-    int retval =
-        zts_bsd_getpeername(fd, (struct zts_sockaddr*)&ss, (zts_socklen_t*)sizeof(struct zts_sockaddr_storage));
-    ss2zta(env, &ss, addr);
+    zts_socklen_t addrlen = sizeof(struct zts_sockaddr_storage);
+    int retval = zts_bsd_getpeername(fd, (struct zts_sockaddr*)&ss, &addrlen);
+    if (retval > -1) {
+        ss2zta(env, &ss, addr);
+    }
     return retval > -1 ? retval : -(zts_errno);
 }
 
