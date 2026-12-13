@@ -144,7 +144,7 @@ public class ZeroTierDatagramSocket {
         int bytesWritten = ZeroTierNative.zts_bsd_write_offset(
             _socket.getNativeFileDescriptor(),
             packet.getData(),
-            0,
+            packet.getOffset(),
             packet.getLength());
         if (bytesWritten < 0) {
             throw new IOException("send(DatagramPacket), errno=" + bytesWritten);
@@ -162,7 +162,7 @@ public class ZeroTierDatagramSocket {
         int bytesRead = ZeroTierNative.zts_bsd_read_offset(
             _socket.getNativeFileDescriptor(),
             packet.getData(),
-            0,
+            packet.getOffset(),
             packet.getLength());
         if (bytesRead == -11) {
             throw new java.net.SocketTimeoutException("libzt receive timed out");

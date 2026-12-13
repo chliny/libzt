@@ -152,6 +152,10 @@ public class ZeroTierInputStream extends InputStream {
     public byte[] readAllBytes() throws IOException
     {
         int pendingDataSize = ZeroTierNative.zts_get_pending_data_size(zfd);
+        if (pendingDataSize < 0) {
+            // A closed/stopped socket reports a negative ZTS error code, not an array length.
+            throw new IOException("readAllBytes(), errno=" + pendingDataSize);
+        }
         byte[] buf = new byte[pendingDataSize];
         int retval = ZeroTierNative.zts_bsd_read(zfd, buf);
         if (retval == -11) {

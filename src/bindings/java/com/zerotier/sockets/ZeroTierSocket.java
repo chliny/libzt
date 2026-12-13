@@ -123,6 +123,8 @@ public class ZeroTierSocket {
         _zfd = ZeroTierNative.zts_bsd_socket(_family, _type, _protocol);
         setNativeFileDescriptor(_zfd);
         connectChecked(_zfd, remoteAddr, remotePort, 0);
+        _remoteAddr = address;
+        _remotePort = remotePort;
         _isConnected = true;
     }
 
@@ -207,6 +209,8 @@ public class ZeroTierSocket {
                 if (_isClosed) throw new IOException("Socket closed while connect was in flight");
                 if (_connectCancelled) throw cancelledException();
                 _isConnected = true;
+                _remoteAddr = remoteAddr;
+                _remotePort = remotePort;
             }
         } finally {
             synchronized (_connectStateLock) {
@@ -298,6 +302,7 @@ public class ZeroTierSocket {
             throw new IOException("Error while connecting to remote host (" + err + ")");
         }
         _localPort = localPort;
+        _localAddr = localAddr;
         _isBound = true;
     }
 
@@ -349,7 +354,14 @@ public class ZeroTierSocket {
         if ((acceptedFd = ZeroTierNative.zts_bsd_accept(_zfd, addr)) < 0) {
             throw new IOException("Error while accepting connection (" + acceptedFd + ")");
         }
-        return new ZeroTierSocket(_family, _type, _protocol, acceptedFd);
+        ZeroTierSocket accepted = new ZeroTierSocket(_family, _type, _protocol, acceptedFd);
+        accepted._remoteAddr = addr.getAddress();
+        accepted._remotePort = addr.getPort();
+        // The accepted connection shares the listener's local endpoint.
+        accepted._localAddr = _localAddr;
+        accepted._localPort = _localPort;
+        accepted._isBound = _isBound;
+        return accepted;
     }
 
     /**
@@ -468,10 +480,10 @@ public class ZeroTierSocket {
      */
     public SocketAddress getLocalSocketAddress()
     {
-        if (! _isConnected) {
+        if (! _isBound) {
             return null;
         }
-        return new InetSocketAddress(_remoteAddr, _remotePort);
+        return new InetSocketAddress(_localAddr, _localPort);
     }
 
     /**
@@ -536,7 +548,12 @@ public class ZeroTierSocket {
         if (_isClosed) {
             throw new SocketException("Error: ZeroTierSocket is closed");
         }
-        return ZeroTierNative.zts_get_recv_timeout(_zfd);
+        int seconds = ZeroTierNative.zts_get_recv_timeout(_zfd);
+        if (seconds < 0) {
+            return seconds;
+        }
+        // zts_get_recv_timeout() reports seconds; setSoTimeout() takes milliseconds.
+        return seconds * 1000;
     }
 
     /**

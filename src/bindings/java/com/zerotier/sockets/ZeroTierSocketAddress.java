@@ -101,6 +101,24 @@ class ZeroTierSocketAddress {
     }
 
     /**
+     * Get the address
+     */
+    public InetAddress getAddress()
+    {
+        try {
+            if (_family == ZeroTierNative.ZTS_AF_INET) {
+                return InetAddress.getByAddress(_ip4);
+            }
+            if (_family == ZeroTierNative.ZTS_AF_INET6) {
+                return InetAddress.getByAddress(_ip6);
+            }
+        }
+        catch (Exception e) {
+        }
+        return null;
+    }
+
+    /**
      * Get port
      */
     public int getPort()
