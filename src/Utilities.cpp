@@ -27,6 +27,15 @@
 #include <unistd.h>   // for usleep
 #endif
 
+// The public header cannot include ZeroTierOne's internal headers, so these
+// constants are duplicated there. Fail the build if they ever drift apart.
+static_assert(
+    ZTS_SIGNING_KEYPAIR_LEN == (ZT_ECC_PUBLIC_KEY_SET_LEN + ZT_ECC_PRIVATE_KEY_SET_LEN),
+    "ZTS_SIGNING_KEYPAIR_LEN is out of sync with ZeroTierOne's ECC key sizes");
+static_assert(
+    ZTS_ROOT_SET_BUF_LEN >= ZT_WORLD_MAX_SERIALIZED_LENGTH,
+    "ZTS_ROOT_SET_BUF_LEN is smaller than ZT_WORLD_MAX_SERIALIZED_LENGTH");
+
 namespace ZeroTier {
 
 #ifdef __cplusplus
@@ -75,7 +84,19 @@ int zts_util_sign_root_set(
     uint64_t ts,
     zts_root_set_t* roots_spec)
 {
-    if (! roots_spec || ! prev_key || ! curr_key || ! prev_key_len || ! curr_key_len) {
+    if (! roots_spec || ! roots_out || ! roots_len || ! prev_key || ! curr_key || ! prev_key_len
+        || ! curr_key_len) {
+        return ZTS_ERR_ARG;
+    }
+    // The *_len parameters are in/out: on input they carry the capacity of the
+    // corresponding output buffer, on success they are overwritten with the number
+    // of bytes actually written. Without the input capacity there is no way to bound
+    // the copies at the end of this function.
+    // The key buffers have a fixed known size so they can be checked up front. The
+    // root set is variable-length, so it is checked against its capacity just
+    // before the copy below.
+    const unsigned int keyPairLen = ZT_ECC_PUBLIC_KEY_SET_LEN + ZT_ECC_PRIVATE_KEY_SET_LEN;
+    if (*prev_key_len < keyPairLen || *curr_key_len < keyPairLen) {
         return ZTS_ERR_ARG;
     }
     // Generate signing keys
@@ -87,8 +108,7 @@ int zts_util_sign_root_set(
         previous.append((const char*)np.priv.data, ZT_ECC_PRIVATE_KEY_SET_LEN);
         current = previous;
     }
-    if ((previous.length() != (ZT_ECC_PUBLIC_KEY_SET_LEN + ZT_ECC_PRIVATE_KEY_SET_LEN))
-        || (current.length() != (ZT_ECC_PUBLIC_KEY_SET_LEN + ZT_ECC_PRIVATE_KEY_SET_LEN))) {
+    if ((previous.length() != keyPairLen) || (current.length() != keyPairLen)) {
         // Previous.c25519 or current.c25519 empty or invalid
         return ZTS_ERR_ARG;
     }
@@ -132,13 +152,16 @@ int zts_util_sign_root_set(
         // Serialization test failed
         return ZTS_ERR_GENERAL;
     }
-    // Write output
+    // Write output. Capacities were validated against the *_len in-values above.
+    if (outtmp.size() > *roots_len) {
+        return ZTS_ERR_ARG;
+    }
     memcpy(roots_out, (char*)outtmp.data(), outtmp.size());
     *roots_len = outtmp.size();
-    memcpy(prev_key, previous.data(), previous.length());
-    *prev_key_len = ZT_ECC_PRIVATE_KEY_SET_LEN + ZT_ECC_PUBLIC_KEY_SET_LEN;
-    memcpy(curr_key, current.data(), current.length());
-    *curr_key_len = ZT_ECC_PRIVATE_KEY_SET_LEN + ZT_ECC_PUBLIC_KEY_SET_LEN;
+    memcpy(prev_key, previous.data(), keyPairLen);
+    *prev_key_len = keyPairLen;
+    memcpy(curr_key, current.data(), keyPairLen);
+    *curr_key_len = keyPairLen;
     return ZTS_ERR_OK;
 }
 
