@@ -258,7 +258,11 @@ NodeService::ReasonForTermination NodeService::run()
             cb.pathCheckFunction = SnodePathCheckFunction;
             cb.pathLookupFunction = SnodePathLookupFunction;
             Mutex::Lock diagnosticLock(_nodeLifetimeMutex);
-            _node = new Node(this, (void*)0, &cb, OSUtils::now());
+            // ZeroTierOne 1.16 added a node config struct. Zero means defaults:
+            // no encrypted HELLO, no low-bandwidth mode.
+            struct ZT_Node_Config nc;
+            memset(&nc, 0, sizeof(nc));
+            _node = new Node(this, (void*)0, &nc, &cb, OSUtils::now());
         }
 
         unsigned int minPort = (_randomPortRangeStart ? _randomPortRangeStart : 20000);

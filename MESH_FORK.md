@@ -8,8 +8,9 @@ transport fixes below are not application-specific.
 
 Base: upstream `a707ea6`. Branch: `mesh-hooks`. The nested
 `ext/ZeroTierOne` submodule points at
-[`chliny/ZeroTierOne@mesh-hooks`](https://github.com/chliny/ZeroTierOne/tree/mesh-hooks)
-for one core patch; `ext/lwip` and `ext/lwip-contrib` stay upstream.
+[`chliny/ZeroTierOne@mesh-hooks`](https://github.com/chliny/ZeroTierOne/tree/mesh-hooks),
+which is upstream `dev` plus the local `resetPeerPaths` patch; `ext/lwip` and
+`ext/lwip-contrib` stay upstream.
 
 ## What the branch adds
 
