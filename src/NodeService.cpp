@@ -1658,14 +1658,26 @@ uint64_t NodeService::getNodeId()
 
 int NodeService::setIdentity(const char* keypair, unsigned int len)
 {
-    if (keypair == NULL || len < ZT_IDENTITY_STRING_BUFFER_LENGTH) {
-        //   return ZTS_ERR_ARG;
+    // This guard used to be commented out, which left strlen() below dereferencing a
+    // possibly-NULL pointer and let a caller-supplied len overrun _secretIdStr.
+    // Callers may pass the buffer capacity (ZTS_ID_STR_BUF_LEN); the copy below
+    // keeps one byte for the NUL terminator.
+    if (keypair == NULL || len == 0 || len > ZT_IDENTITY_STRING_BUFFER_LENGTH) {
+        return ZTS_ERR_ARG;
     }
+    // Work on a NUL-terminated copy: the caller is not required to terminate within
+    // len, and Identity::fromString() expects a C string.
+    char tmp[ZT_IDENTITY_STRING_BUFFER_LENGTH] = { 0 };
+    memcpy(tmp, keypair, std::min<unsigned int>(len, sizeof(tmp) - 1));
+
     // Double check user-provided keypair
     Identity id;
-    if ((strlen(keypair) > 32) && (keypair[10] == ':')) {
-        if (! id.fromString(keypair)) {
-            return id.locallyValidate();
+    if ((strlen(tmp) > 32) && (tmp[10] == ':')) {
+        if (! id.fromString(tmp)) {
+            return ZTS_ERR_ARG;
+        }
+        if (! id.locallyValidate()) {
+            return ZTS_ERR_ARG;
         }
     }
     Mutex::Lock _lr(_run_m);
@@ -1673,7 +1685,7 @@ int NodeService::setIdentity(const char* keypair, unsigned int len)
         return ZTS_ERR_SERVICE;
     }
     Mutex::Lock _ls(_store_m);
-    memcpy(_secretIdStr, keypair, len);
+    memcpy(_secretIdStr, tmp, sizeof(_secretIdStr));
     return ZTS_ERR_OK;
 }
 
@@ -1709,7 +1721,11 @@ void NodeService::nodeStatePutFunction(
     switch (type) {
         case ZT_STATE_OBJECT_IDENTITY_PUBLIC:
             sendEventToUser(ZTS_EVENT_STORE_IDENTITY_PUBLIC, data, len);
+            if (len >= sizeof(_publicIdStr)) {
+                return;
+            }
             memcpy(_publicIdStr, data, len);
+            _publicIdStr[len] = '\0';
             if (_homePath.length() > 0 && _allowIdentityCaching) {
                 OSUtils::ztsnprintf(p, sizeof(p), "%s" ZT_PATH_SEPARATOR_S "identity.public", _homePath.c_str());
             }
@@ -1719,7 +1735,11 @@ void NodeService::nodeStatePutFunction(
             break;
         case ZT_STATE_OBJECT_IDENTITY_SECRET:
             sendEventToUser(ZTS_EVENT_STORE_IDENTITY_SECRET, data, len);
+            if (len >= sizeof(_secretIdStr)) {
+                return;
+            }
             memcpy(_secretIdStr, data, len);
+            _secretIdStr[len] = '\0';
             if (_homePath.length() > 0 && _allowIdentityCaching) {
                 OSUtils::ztsnprintf(p, sizeof(p), "%s" ZT_PATH_SEPARATOR_S "identity.secret", _homePath.c_str());
                 secure = true;
@@ -1845,7 +1865,8 @@ int NodeService::nodeStateGetFunction(
             }
             break;
         case ZT_STATE_OBJECT_PLANET:
-            if (_userDefinedWorld) {
+            // Bound against the caller's buffer, as the sibling cases above do.
+            if (_userDefinedWorld && _rootsDataLen > 0 && (unsigned int)_rootsDataLen <= maxlen) {
                 memcpy(data, _rootsData, _rootsDataLen);
                 return _rootsDataLen;
             }
