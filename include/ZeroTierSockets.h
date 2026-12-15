@@ -1030,7 +1030,9 @@ typedef struct {
 // Central API                                                                //
 //----------------------------------------------------------------------------//
 
-#define ZTS_DISABLE_CENTRAL_API 1
+// ZTS_DISABLE_CENTRAL_API is owned by the build system (see CMakeLists.txt). It used
+// to be #defined unconditionally right here, which made the block below permanently
+// dead and impossible to re-enable from the build. See issue #121.
 
 #ifndef ZTS_DISABLE_CENTRAL_API
 
