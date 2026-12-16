@@ -20,6 +20,8 @@
 #ifndef ZTS_SOCKETS_H
 #define ZTS_SOCKETS_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -41,7 +43,9 @@ typedef enum {
     /** No result (not necessarily an error) */
     ZTS_ERR_NO_RESULT = -4,
     /** Consider filing a bug report */
-    ZTS_ERR_GENERAL = -5
+    ZTS_ERR_GENERAL = -5,
+    /** The operation is still queued/running and did not finish within the call's wait budget */
+    ZTS_ERR_TIMEOUT = -6
 } zts_error_t;
 
 //----------------------------------------------------------------------------//
@@ -437,6 +441,12 @@ typedef void (*CppCallback)(void* msg);
 /** 255.255.255.255 */
 #define ZTS_INADDR_BROADCAST ZTS_IPADDR_BROADCAST
 
+
+#define ZTS_IN6ADDR_ANY_INIT {{{0,0,0,0}}}
+
+
+
+
 // Socket protocol types
 #define ZTS_SOCK_STREAM 0x0001
 #define ZTS_SOCK_DGRAM  0x0002
@@ -502,6 +512,8 @@ struct zts_in6_addr {
     } un;
     //#define s6_addr  un.u8_addr
 };
+
+const struct zts_in6_addr zts_in6addr_any = ZTS_IN6ADDR_ANY_INIT;
 
 /**
  * Address structure to specify an IPv4 endpoint
@@ -927,6 +939,14 @@ typedef struct {
 #define ZTS_MAX_NUM_ROOTS          16
 #define ZTS_MAX_ENDPOINTS_PER_ROOT 32
 
+/** Size of a signing keypair (public set + private set) written by
+ * zts_util_sign_root_set() */
+#define ZTS_SIGNING_KEYPAIR_LEN 128
+
+/** Buffer size always sufficient to hold a root set from
+ * zts_util_sign_root_set(). Mirrors ZT_WORLD_MAX_SERIALIZED_LENGTH. */
+#define ZTS_ROOT_SET_BUF_LEN 8480
+
 /**
  * Structure used to specify a root topology (aka a world)
  */
@@ -1018,12 +1038,14 @@ typedef struct {
 // Central API                                                                //
 //----------------------------------------------------------------------------//
 
-#define ZTS_DISABLE_CENTRAL_API 1
+// ZTS_DISABLE_CENTRAL_API is owned by the build system (see CMakeLists.txt). It used
+// to be #defined unconditionally right here, which made the block below permanently
+// dead and impossible to re-enable from the build. See issue #121.
 
 #ifndef ZTS_DISABLE_CENTRAL_API
 
 #define ZTS_CENTRAL_DEFAULT_URL         "https://my.zerotier.com"
-#define ZTS_CENRTAL_MAX_URL_LEN         128
+#define ZTS_CENTRAL_MAX_URL_LEN         128
 #define ZTS_CENTRAL_TOKEN_LEN           32
 #define ZTS_CENTRAL_RESP_BUF_DEFAULT_SZ (128 * 1024)
 
@@ -1227,7 +1249,7 @@ ZTS_API int ZTCALL zts_init_from_storage(const char* path);
  *
  * See also: `zts_init_from_storage()`
  *
- * @param key Path Null-terminated file-system path string
+ * @param key Buffer containing identity key
  * @param len Length of `key` buffer
  * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_SERVICE` if the node
  *     experiences a problem, `ZTS_ERR_ARG` if invalid argument.
@@ -1275,6 +1297,24 @@ ZTS_API int ZTCALL zts_init_set_event_handler(void (*callback)(void*));
 #endif
 
 /**
+ * @brief Set TCP relay for ZeroTier to use instead of P2P UDP
+ *
+ * @param tcp_relay_addr IP address of TCP relay
+ * @param tcp_relay_port Port of TCP relay
+ */
+ZTS_API int ZTCALL zts_init_set_tcp_relay(const char* tcp_relay_addr, unsigned short tcp_relay_port);
+
+/**
+ * @brief Allow TCP relay for ZeroTier to use instead of P2P UDP
+ */
+ZTS_API int ZTCALL zts_init_allow_tcp_relay(int enabled);
+
+/**
+ * @brief Force TCP relay for ZeroTier to use instead of P2P UDP
+ */
+ZTS_API int ZTCALL zts_init_force_tcp_relay(int enabled);
+
+/**
  * @brief Blacklist an interface prefix (or name). This prevents ZeroTier from
  * sending traffic over matching interfaces. This is an initialization function that can
  * only be called before `zts_node_start()`.
@@ -1296,6 +1336,23 @@ ZTS_API int ZTCALL zts_init_blacklist_if(const char* prefix, unsigned int len);
  *     experiences a problem, `ZTS_ERR_ARG` if invalid argument.
  */
 ZTS_API int ZTCALL zts_init_set_roots(const void* roots_data, unsigned int len);
+
+/**
+ * @brief Enable or disable low-bandwidth mode. This is an initialization function that can
+ * only be called before `zts_node_start()`.
+ *
+ * Low-bandwidth mode reduces the ambient traffic that ZeroTier sends
+ * at the expense of responsiveness to network changes. It does not reduce your
+ * established connection speeds. It is an adjustment to multiple internal
+ * timers that results in fewer keepalive probes and network configuration
+ * requests being sent. This is a good option if your underlying physical network
+ * doesn't change much.
+ *
+ * @param enabled Whether low-bandwidth mode is enabled or not (default: false)
+ * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_SERVICE` if the node
+ *     experiences a problem.
+ */
+ZTS_API int ZTCALL zts_init_set_low_bandwidth_mode(int enabled);
 
 /**
  * @brief Set the port to which the node should bind. This is an initialization function that can
@@ -1325,7 +1382,7 @@ ZTS_API int ZTCALL zts_init_set_random_port_range(unsigned short start_port, uns
  * that traffic on your chosen primary port is allowed. This is an initialization function that can
  * only be called before `zts_node_start()`.
  *
- * @param port Port number
+ * @param allowed Whether or not this feature is enabled
  * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_SERVICE` if the node
  *     experiences a problem, `ZTS_ERR_ARG` if invalid argument.
  */
@@ -1335,7 +1392,7 @@ ZTS_API int ZTCALL zts_init_allow_secondary_port(unsigned int allowed);
  * @brief Allow or disallow the use of port-mapping. This is enabled by default. This is an
  * initialization function that can only be called before `zts_node_start()`.
  *
- * @param port Port number
+ * @param allowed Whether or not this feature is enabled
  * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_SERVICE` if the node
  *     experiences a problem, `ZTS_ERR_ARG` if invalid argument.
  */
@@ -1355,7 +1412,7 @@ ZTS_API int ZTCALL zts_init_allow_port_mapping(unsigned int allowed);
  *
  * See also: `zts_init_allow_peer_cache()`
  *
- * @param enabled Whether or not this feature is enabled
+ * @param allowed Whether or not this feature is enabled
  * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_SERVICE` if the node
  *     experiences a problem, `ZTS_ERR_ARG` if invalid argument.
  */
@@ -1374,7 +1431,7 @@ ZTS_API int ZTCALL zts_init_allow_net_cache(unsigned int allowed);
  *
  * See also: `zts_init_allow_net_cache()`
  *
- * @param enabled Whether or not this feature is enabled
+ * @param allowed Whether or not this feature is enabled
  * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_SERVICE` if the node
  *     experiences a problem, `ZTS_ERR_ARG` if invalid argument.
  */
@@ -1384,7 +1441,7 @@ ZTS_API int ZTCALL zts_init_allow_peer_cache(unsigned int allowed);
  * @brief Enable or disable whether the node will cache root definitions (enabled
  * by default when `zts_init_from_storage()` is used.) Must be called before `zts_node_start()`.
  *
- * @param enabled Whether or not this feature is enabled
+ * @param allowed Whether or not this feature is enabled
  * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_SERVICE` if the node
  *     experiences a problem, `ZTS_ERR_ARG` if invalid argument.
  */
@@ -1394,7 +1451,7 @@ ZTS_API int ZTCALL zts_init_allow_roots_cache(unsigned int allowed);
  * @brief Enable or disable whether the node will cache identities (enabled
  * by default when `zts_init_from_storage()` is used.) Must be called before `zts_node_start()`.
  *
- * @param enabled Whether or not this feature is enabled
+ * @param allowed Whether or not this feature is enabled
  * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_SERVICE` if the node
  *     experiences a problem, `ZTS_ERR_ARG` if invalid argument.
  */
@@ -2395,6 +2452,38 @@ ZTS_API int ZTCALL zts_socket(int family, int type, int protocol);
 ZTS_API int ZTCALL zts_connect(int fd, const char* ipstr, unsigned short port, int timeout_ms);
 
 /**
+ * Register one cancellable connect attempt before entering the native connect call.
+ * The returned token identifies this attempt and is never reused while live. Pair it with
+ * zts_connect_with_token(), then call zts_connect_end() after that call returns.
+ *
+ * @param fd Socket file descriptor
+ * @return unique attempt token, or 0 if fd is invalid
+ */
+ZTS_API uint64_t ZTCALL zts_connect_begin(int fd);
+
+/**
+ * Perform a connect associated with a token returned by zts_connect_begin(). Cancellation that
+ * arrives after registration but before this call starts is preserved. When the explicit-timeout
+ * implementation is polling, cancellation returns ZTS_ERR_SOCKET with errno ECANCELED within one
+ * poll slice. A native stack call already in progress cannot be asynchronously interrupted.
+ * This function never closes the socket.
+ *
+ * @param fd Socket file descriptor
+ * @param ipstr Human-readable IP string
+ * @param port Port
+ * @param timeout_ms Same timeout semantics as zts_connect(); zero selects libzt's default retry budget
+ * @param token Token returned by zts_connect_begin() for this socket
+ */
+ZTS_API int ZTCALL zts_connect_with_token(
+    int fd, const char* ipstr, unsigned short port, int timeout_ms, uint64_t token);
+
+/** Ask the matching registered connect attempt to stop waiting. Does not close or identify by fd. */
+ZTS_API void ZTCALL zts_connect_cancel(uint64_t token);
+
+/** Release a connect token after its native call has returned. */
+ZTS_API void ZTCALL zts_connect_end(uint64_t token);
+
+/**
  * @brief Bind a socket to a local address
  *
  * @param fd Socket file descriptor
@@ -2979,6 +3068,40 @@ ZTS_API int ZTCALL zts_core_query_route(
 ZTS_API int ZTCALL zts_core_query_path_count(uint64_t peer_id);
 
 /**
+ * Read-only, privacy-preserving cached path diagnostics. Only peer_id=0 is supported: it
+ * aggregates all known leaf peers and cannot identify a particular destination or prove endpoint
+ * reachability. No peer IDs, physical IPs, ports, or interface names are returned. The cache is
+ * sampled on the service thread from the existing synthetic-event query; it is not a live probe.
+ * Path receive/send ages are in milliseconds, or -1 if unknown. Snapshot age is measured using a
+ * monotonic clock, including time since the process was suspended when supported by that clock.
+ * The service lock is obtained internally; do not hold zts_core_lock when calling this function.
+ * Intended for occasional background diagnostics, not the connection's critical path.
+ * values must point to at least seven int64_t entries: leaf peer count, peers with paths, path
+ * count, preferred path count, newest receive age, newest send age, and snapshot age.
+ */
+ZTS_API int ZTCALL zts_peer_path_diagnostics(uint64_t peer_id, int64_t* values, unsigned int count);
+
+/**
+ * @brief Deactivate every known direct path to each leaf peer so traffic falls back to relays.
+ *
+ * A device that changed underlay networks keeps the direct paths it learned on the previous one.
+ * ZeroTier treats those paths as alive until ZT_PEER_PATH_EXPIRATION (minutes) and keeps sending
+ * TCP SYNs into them, so a resumed connection can stay down long after a new network is usable.
+ * This applies the same reset the core performs when it detects a changed external address: each
+ * path gets an ECHO and stops being used until it speaks again, which restores relay reachability
+ * at once and lets direct paths be re-learned on the new network. Only leaf peers are reset; root
+ * paths stay untouched so the relay fallback cannot be lost. Call it when a handover has just
+ * happened or a dial attempt has already failed; it is not a liveness probe and returns no path
+ * identity.
+ *
+ * @return The number of leaf peers whose paths were reset (zero if none were known);
+ *     `ZTS_ERR_TIMEOUT` if the request is still queued when the short wait expires (the service
+ *     thread will still apply it); another negative ZTS error code when the core service is
+ *     unavailable.
+ */
+ZTS_API int ZTCALL zts_core_reset_paths();
+
+/**
  * @brief Lock the core service so that queries about addresses, routes, paths, etc. can be
  * performed.
  *
@@ -3021,8 +3144,25 @@ ZTS_API int ZTCALL zts_core_query_mc(uint64_t net_id, unsigned int idx, uint64_t
 /**
  * @brief Generates a new root set definition
  *
- * @param roots_id The desired World ID (arbitrary)
+ * The three length parameters are in/out. On input each must contain the capacity
+ * of its corresponding output buffer; on success each is overwritten with the
+ * number of bytes actually written.
+ *
+ * @param roots_out Buffer receiving the signed root set
+ * @param roots_len In: capacity of `roots_out`. Out: bytes written. The generated
+ *     set is variable-length; `ZTS_ROOT_SET_BUF_LEN` is always sufficient.
+ * @param prev_key Buffer receiving the previous signing keypair. Must be at least
+ *     `ZTS_SIGNING_KEYPAIR_LEN` bytes.
+ * @param prev_key_len In: capacity of `prev_key`. Out: bytes written.
+ * @param curr_key Buffer receiving the current signing keypair. Must be at least
+ *     `ZTS_SIGNING_KEYPAIR_LEN` bytes.
+ * @param curr_key_len In: capacity of `curr_key`. Out: bytes written.
+ * @param id The desired World ID (arbitrary)
  * @param ts Timestamp indicating when this generation took place
+ * @param roots_spec Public keys and stable endpoints for each root
+ * @return `ZTS_ERR_OK` if successful, `ZTS_ERR_ARG` if any pointer is NULL or any
+ *     buffer is too small, `ZTS_ERR_GENERAL` if the generated root set fails its
+ *     serialization self-test.
  */
 ZTS_API int ZTCALL zts_util_sign_root_set(
     char* roots_out,
