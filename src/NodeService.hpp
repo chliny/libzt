@@ -341,12 +341,12 @@ class NodeService {
     int leave(uint64_t net_id);
 
     /**
-     * Deactivate all direct leaf-peer paths so traffic falls back to relays immediately.
+     * Deactivate all cached peer paths so traffic can leave over new paths immediately.
      *
      * Executed on the service thread: the request is queued here because core path mutation and
      * packet sends must not race that thread's receive path. Waits briefly for completion.
      *
-     * @return Number of leaf peers whose paths were reset; zero if the reset ran and found none;
+     * @return Number of peers whose paths were reset; zero if the reset ran and found none;
      *     ZTS_ERR_TIMEOUT if the request is still queued when the wait expires (it will still run);
      *     another negative ZTS error code if the node is unavailable
      */

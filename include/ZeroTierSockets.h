@@ -3082,19 +3082,20 @@ ZTS_API int ZTCALL zts_core_query_path_count(uint64_t peer_id);
 ZTS_API int ZTCALL zts_peer_path_diagnostics(uint64_t peer_id, int64_t* values, unsigned int count);
 
 /**
- * @brief Deactivate every known direct path to each leaf peer so traffic falls back to relays.
+ * @brief Deactivate every known direct path to each peer so traffic can leave over a new path.
  *
- * A device that changed underlay networks keeps the direct paths it learned on the previous one.
+ * A device that changed underlay networks keeps the paths it learned on the previous one.
  * ZeroTier treats those paths as alive until ZT_PEER_PATH_EXPIRATION (minutes) and keeps sending
  * TCP SYNs into them, so a resumed connection can stay down long after a new network is usable.
  * This applies the same reset the core performs when it detects a changed external address: each
- * path gets an ECHO and stops being used until it speaks again, which restores relay reachability
- * at once and lets direct paths be re-learned on the new network. Only leaf peers are reset; root
- * paths stay untouched so the relay fallback cannot be lost. Call it when a handover has just
- * happened or a dial attempt has already failed; it is not a liveness probe and returns no path
- * identity.
+ * path gets an ECHO and stops being used until it speaks again, which restores reachability at
+ * once and lets paths be re-learned on the new network. Root (planet/moon) paths are reset too:
+ * their relay paths were learned on the retired underlay as well, and a self-hosted planet can
+ * itself be the dialed host. A root left without paths immediately recontacts its stable
+ * endpoints. Call it when a handover has just happened or a dial attempt has already failed; it
+ * is not a liveness probe and returns no path identity.
  *
- * @return The number of leaf peers whose paths were reset (zero if none were known);
+ * @return The number of peers whose paths were reset (zero if none were known);
  *     `ZTS_ERR_TIMEOUT` if the request is still queued when the short wait expires (the service
  *     thread will still apply it); another negative ZTS error code when the core service is
  *     unavailable.

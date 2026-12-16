@@ -1361,7 +1361,7 @@ int NodeService::resetPeerPaths()
     }
     // The service loop polls every 100ms at most; wait so the caller's next dial already sees the
     // reset paths. ZTS_ERR_TIMEOUT means the request is still queued and will be applied later;
-    // zero means it ran and found no leaf peer paths. The budget uses a monotonic clock: a wall
+    // zero means it ran and found no peer paths. The budget uses a monotonic clock: a wall
     // clock step (NTP correction) must not stretch this bounded wait.
     const std::chrono::steady_clock::time_point deadline =
         std::chrono::steady_clock::now() + std::chrono::milliseconds(500);

@@ -19,9 +19,11 @@ which is upstream `dev` plus the local `resetPeerPaths` patch; `ext/lwip` and
 - `Node::resetPeerPaths()` → `zts_core_reset_paths()`. After a Wi-Fi/cellular
   handover the node keeps preferring the direct paths it learned on the retired
   underlay and black-holes traffic on them for minutes. This applies the reset
-  the core itself performs on an external-address change: one ECHO per usable
-  leaf path, and the path is not used again until it answers. Roots are
-  untouched so the relay fallback cannot be lost.
+  the core itself performs on an external-address change: one ECHO per cached
+  path, and the path is not used again until it answers. Root/planet paths are
+  reset too because they were also learned on the retired underlay and a
+  self-hosted planet can be the dialed host; a root left without paths
+  immediately recontacts its stable endpoints.
 
 **Connect**
 
